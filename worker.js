@@ -1,9 +1,16 @@
 // Background worker: connects to NEO Queue (NATS) via the injected NATS_URL,
-// subscribes to "jobs", and processes messages. Publishes a self-test message
-// on startup so the round-trip is visible in logs. No HTTP server (not public).
+// subscribes to "jobs", processes messages. Publishes a self-test job on start
+// so the round-trip is visible in logs. No HTTP server (not public).
 const { connect, StringCodec } = require("nats");
 const sc = StringCodec();
 const url = process.env.NATS_URL || "";
+
+// nats.js does not accept credentials embedded in the servers URL; split them.
+function parseNats(u) {
+  const m = u.match(/^nats:\/\/([^:]+):([^@]+)@(.+)$/);
+  if (m) return { servers: m[3], user: decodeURIComponent(m[1]), pass: decodeURIComponent(m[2]) };
+  return { servers: u.replace(/^nats:\/\//, "") };
+}
 
 async function main() {
   console.log("[worker] starting — NATS_URL present:", Boolean(url));
@@ -12,11 +19,12 @@ async function main() {
     setInterval(() => console.log("[worker] heartbeat"), 5000);
     return;
   }
-  const nc = await connect({ servers: url, name: "neo-worker-example" });
-  console.log("[worker] connected to NEO Queue at", nc.getServer());
+  const opts = parseNats(url);
+  console.log("[worker] connecting to NEO Queue at", opts.servers);
+  const nc = await connect({ servers: opts.servers, user: opts.user, pass: opts.pass, name: "neo-worker-example" });
+  console.log("[worker] connected to NEO Queue:", nc.getServer());
   const sub = nc.subscribe("jobs");
   console.log("[worker] subscribed to subject 'jobs' — waiting for messages…");
-  // Self-test: publish one job so consumption is demonstrable in logs.
   setTimeout(() => { nc.publish("jobs", sc.encode(JSON.stringify({ hello: "from neo-worker", ts: Date.now() }))); console.log("[worker] published self-test job"); }, 2000);
   let n = 0;
   for await (const m of sub) {
